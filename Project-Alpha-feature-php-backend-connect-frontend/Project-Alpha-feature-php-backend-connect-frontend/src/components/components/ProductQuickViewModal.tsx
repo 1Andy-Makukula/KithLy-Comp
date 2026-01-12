@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { Product } from '../App';
+import { Product } from '../../types';
 import Button from './Button';
 import { XIcon } from './icons/NavigationIcons';
 

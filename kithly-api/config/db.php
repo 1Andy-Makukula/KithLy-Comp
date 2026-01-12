@@ -1,10 +1,16 @@
 <?php
 // Centralized Database Connection
-$host = 'localhost:3307';
-$db   = 'KithLy';
+$host = 'localhost';
+$db   = 'kithly';
 $user = 'root';
 $pass = '';
 $charset = 'utf8mb4';
+
+// Allow overriding via environment variables (good practice)
+if (getenv('DB_HOST')) $host = getenv('DB_HOST');
+if (getenv('DB_NAME')) $db = getenv('DB_NAME');
+if (getenv('DB_USER')) $user = getenv('DB_USER');
+if (getenv('DB_PASS')) $pass = getenv('DB_PASS');
 
 $dsn = "mysql:host=$host;dbname=$db;charset=$charset";
 $options = [
@@ -16,30 +22,36 @@ $options = [
 try {
     $pdo = new PDO($dsn, $user, $pass, $options);
 } catch (\PDOException $e) {
-    // In production, log this error instead of showing it
-    throw new \PDOException($e->getMessage(), (int)$e->getCode());
+    // Return standard JSON error if DB connection fails
+    http_response_code(500);
+    echo json_encode([
+        "status" => "error",
+        "message" => "Database connection failed: " . $e->getMessage(),
+        "data" => null
+    ]);
+    exit();
 }
 
-// CORS Headers Helper
-
-// ... your existing $host, $db, $user settings ...
-
 function enable_cors() {
-    // 1. Allow React
     header("Access-Control-Allow-Origin: http://localhost:5173");
-    
-    // 2. Allow Headers & Methods
     header("Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE");
     header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With");
     header("Access-Control-Allow-Credentials: true");
 
-    // 3. Handle Preflight
     if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
         http_response_code(200);
         exit();
     }
 }
 
-// Call the function immediately so every file that 'requires' db.php is protected
 enable_cors();
+
+function jsonResponse($status, $data = null, $message = "") {
+    echo json_encode([
+        "status" => $status,
+        "data" => $data,
+        "message" => $message
+    ]);
+    exit();
+}
 ?>

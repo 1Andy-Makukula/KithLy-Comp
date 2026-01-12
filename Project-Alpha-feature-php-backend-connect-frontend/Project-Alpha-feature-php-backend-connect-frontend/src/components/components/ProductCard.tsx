@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Button from './Button';
 import { HeartIcon } from './icons/NavigationIcons';
-import { Product } from '../App';
+import { Product } from '../../types';
 
 interface ProductCardProps {
     product: Product;

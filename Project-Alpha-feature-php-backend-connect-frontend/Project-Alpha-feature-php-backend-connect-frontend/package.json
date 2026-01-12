@@ -12,12 +12,14 @@
   "dependencies": {
     "canvas-confetti": "^1.9.2",
     "flutterwave-react-v3": "^1.0.7",
+    "html5-qrcode": "^2.3.8",
     "jspdf": "^4.0.0",
     "jspdf-autotable": "^5.0.2",
     "lucide-react": "^0.344.0",
-    "qrcode.react": "^3.1.0",
+    "qrcode.react": "^3.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-router-dom": "^7.12.0",
     "sonner": "^1.5.0"
   },
   "devDependencies": {

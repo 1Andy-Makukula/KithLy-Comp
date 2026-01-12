@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { CartItem } from '../App';
+import { CartItem } from '../../types';
 import Button from './Button';
 import { TrashIcon, XIcon, MapPinIcon, CartIcon } from './icons/NavigationIcons';
 

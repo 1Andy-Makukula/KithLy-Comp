@@ -1,7 +1,6 @@
 
 import React from 'react';
-import { Shop } from '../App';
-import { ShopTier } from '../src/types';
+import { Shop, View, ShopTier } from '../../types';
 import { ShieldCheckIcon, MapPinIcon } from './icons/NavigationIcons';
 import { StarIcon } from './icons/FeatureIcons';
 import { UserIcon } from './icons/NavigationIcons';

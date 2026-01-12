@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { Facebook, Twitter, Instagram, Linkedin } from './icons/SocialIcons';
-import { View } from '../App';
+import { View } from '../../types';
 
 interface FooterProps {
     setView: (view: View) => void;

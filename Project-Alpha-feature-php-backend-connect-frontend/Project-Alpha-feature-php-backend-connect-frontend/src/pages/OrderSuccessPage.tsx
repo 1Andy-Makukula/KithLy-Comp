@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 import { View } from '../types';
 import { Order } from '../types';
@@ -9,19 +8,50 @@ import { GiftIcon } from '../components/icons/FeatureIcons';
 import Footer from '../components/Footer';
 import { QRCodeSVG } from 'qrcode.react';
 import AnimatedBackButton from '../components/AnimatedBackButton';
+import { useLocation } from 'react-router-dom';
 
 interface OrderSuccessPageProps {
     setView: (view: View) => void;
-    newOrders: Order[];
+    newOrders?: Order[]; // Optional now since we try to use location state
     setActiveOrderId?: (id: string) => void;
 }
 
-const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders, setActiveOrderId }) => {
+const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders: propsOrders, setActiveOrderId }) => {
     // Manage QR toggle state for each order
     const [qrMode, setQrMode] = useState<Record<string, boolean>>({});
+    const [displayedOrders, setDisplayedOrders] = useState<any[]>([]);
+
+    const location = useLocation();
 
     useEffect(() => {
-        if (newOrders.length > 0) {
+        let ordersToShow: any[] = [];
+        if (location.state && location.state.order) {
+            // Mapping API response to UI model roughly
+            const apiOrder = location.state.order;
+            ordersToShow = [{
+                id: apiOrder.order_id,
+                shopName: 'Shop', // We might need to pass shop name or fetch it
+                total: 0, // We might need to pass total
+                itemCount: 0,
+                status: apiOrder.status, // 'Pending'
+                collectionCode: apiOrder.collection_code,
+                secureQrToken: apiOrder.secure_qr_token, // Added for QR
+                deliveryMethod: 'pickup', // Defaulting for now
+                customerName: 'Recipient'
+            }];
+            // If we have items passed in state
+            if (location.state.items) {
+                 ordersToShow[0].itemCount = location.state.items.reduce((acc: number, item: any) => acc + item.quantity, 0);
+                 ordersToShow[0].total = location.state.items.reduce((acc: number, item: any) => acc + (item.quantity * item.product.price), 0);
+                 ordersToShow[0].shopName = location.state.items[0]?.shopName || 'Shop';
+            }
+        } else if (propsOrders && propsOrders.length > 0) {
+            ordersToShow = propsOrders;
+        }
+
+        setDisplayedOrders(ordersToShow);
+
+        if (ordersToShow.length > 0) {
             // Fire confetti on mount only if there are orders
             const duration = 3000;
             const end = Date.now() + duration;
@@ -48,7 +78,7 @@ const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders,
             };
             frame();
         }
-    }, [newOrders]);
+    }, [location.state, propsOrders]);
 
     const toggleQrMode = (orderId: string) => {
         setQrMode(prev => ({
@@ -57,7 +87,7 @@ const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders,
         }));
     };
 
-    const handleShareWhatsApp = (order: Order) => {
+    const handleShareWhatsApp = (order: any) => {
         let text = '';
         if (order.deliveryMethod === 'delivery') {
             text = `Hi! I sent you a gift on Kithly from ${order.shopName} with Home Delivery! 🚗 Please click here to pin your exact gate location for the driver: https://kithly.com/pin-location \n\nEnjoy!`;
@@ -68,29 +98,27 @@ const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders,
         window.open(url, '_blank');
     };
 
+    if (displayedOrders.length === 0) {
+        return <div className="p-12 text-center">No recent orders found.</div>;
+    }
+
     return (
         <div className="bg-gray-50 min-h-screen flex flex-col">
             <div className="flex-grow container mx-auto px-4 py-12 max-w-3xl">
                 <div className="text-center mb-12">
-                    <div className={`inline-flex items-center justify-center w-20 h-20 rounded-full mb-6 animate-bounce-gentle ${newOrders.some(o => o.status === 'pending') ? 'bg-blue-100' : 'bg-green-100'}`}>
-                        {newOrders.some(o => o.status === 'pending') ? (
-                            <ChatBubbleIcon className="w-10 h-10 text-blue-600" />
-                        ) : (
-                            <CheckCircleIcon className="w-10 h-10 text-green-600" />
-                        )}
+                    <div className={`inline-flex items-center justify-center w-20 h-20 rounded-full mb-6 animate-bounce-gentle ${displayedOrders.some(o => o.status === 'pending' || o.status === 'Pending') ? 'bg-green-100' : 'bg-green-100'}`}>
+                         <CheckCircleIcon className="w-10 h-10 text-green-600" />
                     </div>
                     <h1 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-                        {newOrders.some(o => o.status === 'pending') ? 'Request Sent!' : 'Payment Successful!'}
+                        Order Successful!
                     </h1>
                     <p className="text-lg text-gray-600">
-                        {newOrders.some(o => o.status === 'pending')
-                            ? 'Your request has been sent to the shop. You will be notified once approved.'
-                            : 'Your gift has been sent. Share the collection code with the recipient.'}
+                        Your order has been placed. Share the collection code with the recipient or show the QR code at the shop.
                     </p>
                 </div>
 
                 <div className="space-y-8">
-                    {newOrders.map((order) => (
+                    {displayedOrders.map((order) => (
                         <div key={order.id} className="bg-white rounded-3xl shadow-lg overflow-hidden border border-gray-100">
                             <div className="bg-kithly-dark text-white p-6 flex justify-between items-center">
                                 <div className="flex items-center space-x-3">
@@ -101,7 +129,7 @@ const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders,
                                     </div>
                                 </div>
                                 <div className="text-right">
-                                    <p className="font-bold">ZMK {order.total.toFixed(2)}</p>
+                                    <p className="font-bold">ZMK {order.total ? Number(order.total).toFixed(2) : '0.00'}</p>
                                     <p className="text-xs opacity-80">{order.itemCount} Items</p>
                                 </div>
                             </div>
@@ -111,44 +139,34 @@ const OrderSuccessPage: React.FC<OrderSuccessPageProps> = ({ setView, newOrders,
                                     Collection Token
                                 </p>
 
-                                {order.status === 'pending' ? (
-                                    <div className="mb-8 bg-blue-50 p-8 rounded-xl border-2 border-blue-100 w-full text-center">
-                                        <h3 className="text-xl font-bold text-blue-900 mb-2">Pending Approval</h3>
-                                        <p className="text-blue-700 text-sm">
-                                            The shop needs to accept your request before the order is finalized.
-                                        </p>
-                                        <div className="mt-4 inline-block bg-white px-4 py-2 rounded-lg border border-blue-200 text-xs font-mono text-blue-600">
-                                            Status: Awaiting Shop Action
+                                <div className="mb-8 relative group">
+                                    {qrMode[order.id] ? (
+                                        <div className="bg-white p-4 rounded-xl border-2 border-gray-100 shadow-inner">
+                                            {/* Use Secure QR Token if available, else fallback (though Phase 2 ensures it exists) */}
+                                            <QRCodeSVG
+                                                value={order.secureQrToken || order.collectionCode}
+                                                size={200}
+                                                fgColor="#F85A47"
+                                                bgColor="#FFFFFF"
+                                                level="H"
+                                            />
                                         </div>
-                                    </div>
-                                ) : (
-                                    <div className="mb-8 relative group">
-                                        {qrMode[order.id] ? (
-                                            <div className="bg-white p-4 rounded-xl border-2 border-gray-100 shadow-inner">
-                                                <QRCodeSVG
-                                                    value={order.collectionCode}
-                                                    size={200}
-                                                    fgColor="#F85A47"
-                                                    bgColor="#FFFFFF"
-                                                    level="H"
-                                                />
-                                            </div>
-                                        ) : (
-                                            <div className="bg-orange-50 p-8 rounded-xl border-2 border-orange-100 shadow-inner w-64 h-64 flex flex-col items-center justify-center">
-                                                <span className="text-4xl font-mono font-bold text-kithly-dark tracking-wider">{order.collectionCode}</span>
-                                                <span className="text-xs text-orange-600 font-bold mt-2 uppercase">Show to Shopkeeper</span>
-                                            </div>
-                                        )}
+                                    ) : (
+                                        <div className="bg-orange-50 p-8 rounded-xl border-2 border-orange-100 shadow-inner w-64 h-64 flex flex-col items-center justify-center">
+                                            <span className="text-4xl font-mono font-bold text-kithly-dark tracking-wider">{order.collectionCode}</span>
+                                            <span className="text-xs text-orange-600 font-bold mt-2 uppercase">Show to Shopkeeper</span>
+                                        </div>
+                                    )}
 
-                                        <button
-                                            onClick={() => toggleQrMode(order.id)}
-                                            className="absolute -bottom-4 left-1/2 transform -translate-x-1/2 bg-white border border-gray-200 shadow-md px-3 py-1 rounded-full text-xs font-bold text-gray-600 hover:text-kithly-primary transition-colors flex items-center gap-1"
-                                        >
-                                            {qrMode[order.id] ? <DocumentTextIcon className="w-3 h-3" /> : <QRIcon className="w-3 h-3" />}
-                                            <span>{qrMode[order.id] ? 'Show Code' : 'Show QR'}</span>
-                                        </button>
-                                    </div>
-                                )}
+                                    <button
+                                        onClick={() => toggleQrMode(order.id)}
+                                        className="absolute -bottom-4 left-1/2 transform -translate-x-1/2 bg-white border border-gray-200 shadow-md px-3 py-1 rounded-full text-xs font-bold text-gray-600 hover:text-kithly-primary transition-colors flex items-center gap-1"
+                                    >
+                                        {qrMode[order.id] ? <DocumentTextIcon className="w-3 h-3" /> : <QRIcon className="w-3 h-3" />}
+                                        <span>{qrMode[order.id] ? 'Show Code' : 'Show QR'}</span>
+                                    </button>
+                                </div>
+
 
                                 {order.deliveryMethod === 'delivery' && (
                                     <div className="mb-8 bg-blue-50 p-6 rounded-xl border-2 border-blue-100 w-full text-center">

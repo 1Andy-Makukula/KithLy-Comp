@@ -1,16 +1,17 @@
-
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { View, CartItem } from '../types';
 import Footer from '../components/Footer';
 import Button from '../components/Button';
 import { FlutterwaveIcon } from '../components/icons/BrandIcons';
 import { ToastType } from '../components/Toast';
 import AnimatedBackButton from '../components/AnimatedBackButton';
-import { StoreIcon, CarIcon, ClockIcon, ExclamationTriangleIcon } from '../components/icons/NavigationIcons';
+import { StoreIcon, CarIcon, ClockIcon } from '../components/icons/NavigationIcons';
 import { calculateDistance, getUserLocation } from '../services/geolocationService';
-import { ENHANCED_SHOPS } from '../services/enhancedShopData';
 import ShopMap from '../components/ShopMap';
 import { Coordinates } from '../types';
+import { API_BASE_URL } from '../config';
+import { useAuth } from '../context/AuthContext';
+import { useNavigate } from 'react-router-dom';
 
 interface CheckoutPageProps {
     setView: (view: View) => void;
@@ -27,14 +28,18 @@ interface CheckoutPageProps {
 
 const KITHLY_FEE_RATE = 0.05; // 5%
 const PROCESSING_FEE_RATE = 0.029; // 2.9%
-const DELIVERY_RATE_PER_KM = 15; // K15 per km
 
 const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, showToast }) => {
+    const { user, isAuthenticated } = useAuth();
+    const navigate = useNavigate();
+
     const [recipient, setRecipient] = useState({
-        name: '',
-        email: '',
-        phone: '',
+        name: user?.name || '',
+        email: user?.email || '',
+        phone: user?.phone || '',
     });
+
+    const [shopDetails, setShopDetails] = useState<any>(null);
     const [message, setMessage] = useState('');
     const [deliveryMethod, setDeliveryMethod] = useState('in-app');
     const [deliveryType, setDeliveryType] = useState<'collection' | 'delivery'>('collection');
@@ -42,54 +47,39 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
     const [deliveryLocation, setDeliveryLocation] = useState('');
     const [userCoordinates, setUserCoordinates] = useState<Coordinates | null>(null);
     const [isCalculating, setIsCalculating] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const shopId = cart[0]?.product.shopId;
-    const shop = useMemo(() => ENHANCED_SHOPS.find(s => s.id === shopId), [shopId]);
+    const shopId = cart[0]?.product.shopId; // Assumes all items in cart are from same shop (enforced elsewhere)
+
+    useEffect(() => {
+        if (shopId) {
+            fetch(`${API_BASE_URL}/shop/details.php?id=${shopId}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        setShopDetails(data.data);
+                    }
+                })
+                .catch(err => console.error("Failed to load shop details", err));
+        }
+    }, [shopId]);
 
     // --- Operational Logic State ---
     const [pickupTime, setPickupTime] = useState('ASAP');
     const [customPickupTime, setCustomPickupTime] = useState('');
 
-    // --- Derived State ---
-    const hasMadeToOrderItems = useMemo(() => {
-        return cart.some(item => item.product.type === 'made_to_order');
-    }, [cart]);
-
-    const isRestaurant = shop?.category === 'Restaurant' || shop?.category === 'Food';
-
-    const shopStatus = useMemo(() => {
-        if (!shop?.openingHours) return { isOpen: true };
-
-        const now = new Date();
-        const currentHour = now.getHours();
-        const currentMinute = now.getMinutes();
-        const currentTime = currentHour * 60 + currentMinute;
-
-        const [openStr, closeStr] = shop.openingHours.split(' - ');
-        const [openH, openM] = openStr.split(':').map(Number);
-        const [closeH, closeM] = closeStr.split(':').map(Number);
-
-        const openTime = openH * 60 + openM;
-        const closeTime = closeH * 60 + closeM;
-
-        const isOpen = currentTime >= openTime && currentTime < closeTime;
-
-        return {
-            isOpen,
-            openTime: openStr,
-            closeTime: closeStr,
-            nextOpen: openStr // Simplified for MVP
-        };
-    }, [shop]);
+    const isRestaurant = shopDetails?.category === 'Food';
 
     const handleCalculateDistance = async () => {
         setIsCalculating(true);
         try {
             const location = await getUserLocation();
             setUserCoordinates(location);
-            if (location && shop?.coordinates) {
-                const dist = calculateDistance(shop.coordinates, location);
-                // Add 20% buffer for road curvature and round up
+            // Mock shop coordinates if not available in API yet
+            const shopCoords = { lat: -15.4167, lng: 28.2833 };
+
+            if (location) {
+                const dist = calculateDistance(shopCoords, location);
                 setDeliveryDistance(Math.ceil(dist * 1.2));
                 showToast("Distance calculated from your location!", "success");
             } else {
@@ -123,29 +113,67 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
     const processingFee = (subtotal + kithlyFee + deliveryFee) * PROCESSING_FEE_RATE;
     const total = subtotal + kithlyFee + processingFee + deliveryFee;
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        // Baker's Protocol Validation
-        if (hasMadeToOrderItems) {
-            const confirmed = window.confirm(
-                `This order contains items that require preparation time (Lead Time: ${cart.find(i => i.product.leadTime)?.product.leadTime || '48h'}).\n\nYour payment will be held in Pending Escrow until the shop accepts your request.\n\nProceed?`
-            );
-            if (!confirmed) return;
+        if (!isAuthenticated || !user) {
+            showToast("Please login to complete your order", "error");
+            navigate('/login');
+            return;
         }
 
-        const finalPickupTime = pickupTime === 'schedule' ? customPickupTime : pickupTime;
+        setIsSubmitting(true);
 
-        onCheckout(
-            recipient,
-            message,
-            deliveryMethod,
-            deliveryType,
-            {
-                pickupTime: isRestaurant ? finalPickupTime : undefined,
-                orderType: hasMadeToOrderItems ? 'request' : 'instant'
+        const orderPayload = {
+            buyer_id: user.id,
+            shop_id: shopId,
+            total_amount: total,
+            items: cart.map(item => ({
+                product_id: item.product.id,
+                quantity: item.quantity,
+                unit_price: item.product.price
+            }))
+        };
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/orders/create.php`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(orderPayload)
+            });
+
+            const result = await response.json();
+
+            if (result.status === 'success') {
+                showToast("Order placed successfully!", "success");
+
+                // Pass the real order data to the next screen or update app state
+                // For now, we update local state via onCheckout mock just to clear cart if needed,
+                // but ideally we redirect to OrderSuccessPage with the ID/data.
+
+                // Mocking the "onCheckout" call for clearing cart in parent App
+                onCheckout(
+                   recipient,
+                   message,
+                   deliveryMethod,
+                   deliveryType,
+                   { pickupTime: isRestaurant ? pickupTime : undefined }
+                );
+
+                // Navigate to Success Page with real data
+                // Since App.tsx manages navigation state, we might need to pass data up or use a Context/Redux store.
+                // For this refactor, let's assume OrderSuccessPage can fetch by ID or we pass state via navigation.
+                // But App.tsx uses `setView` for custom routing. We will use navigate from react-router.
+                navigate('/order-success', { state: { order: result.data, items: cart } });
+
+            } else {
+                showToast(result.message || "Order creation failed", "error");
             }
-        );
+        } catch (err) {
+            showToast("Network error. Please try again.", "error");
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     if (cart.length === 0) {
@@ -174,20 +202,8 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
                     {/* Left side: Form */}
                     <div>
-                        <h1 className="text-3xl font-bold text-kithly-dark mb-6">Checkout</h1>
-
-                        {/* Shop Closed Warning */}
-                        {!shopStatus.isOpen && (
-                            <div className="mb-6 bg-blue-50 border-l-4 border-blue-500 p-4 rounded-r-lg flex items-start gap-3">
-                                <ClockIcon className="w-6 h-6 text-blue-500 flex-shrink-0 mt-0.5" />
-                                <div>
-                                    <p className="font-bold text-blue-800">Shop is currently closed (Hours: {shop?.openingHours})</p>
-                                    <p className="text-sm text-blue-700">
-                                        Your order will be processed tomorrow at {shopStatus.nextOpen}.
-                                    </p>
-                                </div>
-                            </div>
-                        )}
+                        <h1 className="text-3xl font-bold text-kithly-dark mb-2">Checkout</h1>
+                        <p className="text-gray-500 mb-6">Ordering from <span className="font-bold text-kithly-primary">{shopDetails?.name || 'Loading Shop...'}</span></p>
 
                         <form onSubmit={handleSubmit} className="space-y-6">
                             <section>
@@ -255,27 +271,6 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
                             )}
 
                             <section className="border-t pt-6">
-                                <h2 className="text-xl font-semibold mb-4">Personal Note</h2>
-                                <div className="bg-[#FFFBF0] p-6 rounded-xl border border-[#FFE4B5] shadow-sm relative">
-                                    <div className="absolute -top-3 left-6 bg-[#FFFBF0] px-2 text-sm font-medium text-[#D97706]">
-                                        Message Card
-                                    </div>
-                                    <textarea
-                                        id="message"
-                                        name="message"
-                                        rows={4}
-                                        value={message}
-                                        onChange={(e) => setMessage(e.target.value)}
-                                        placeholder="Write a heartfelt message... e.g., 'Happy Birthday! Enjoy the treats!'"
-                                        className="w-full bg-transparent border-none p-0 text-gray-700 placeholder-gray-400 focus:ring-0 text-lg italic leading-relaxed font-serif resize-none"
-                                    />
-                                    <div className="text-right mt-2 text-xs text-[#D97706] font-medium">
-                                        Includes free digital card
-                                    </div>
-                                </div>
-                            </section>
-
-                            <section className="border-t pt-6">
                                 <h2 className="text-xl font-semibold mb-4">Delivery Options</h2>
                                 <div className="grid grid-cols-2 gap-4 mb-6">
                                     <button
@@ -312,9 +307,9 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
                                                 Shop Location & Route
                                             </label>
                                             <ShopMap
-                                                shopCoordinates={shop?.coordinates || { lat: -15.4167, lng: 28.2833 }}
+                                                shopCoordinates={{ lat: -15.4167, lng: 28.2833 }} // Mock until DB has coords
                                                 userCoordinates={userCoordinates}
-                                                shopName={shop?.name || 'Shop'}
+                                                shopName={shopDetails?.name || 'Shop'}
                                             />
                                         </div>
 
@@ -371,32 +366,6 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
                                         </div>
                                     </div>
                                 )}
-
-                                <h2 className="text-xl font-semibold mb-4 mt-6">Notification Method</h2>
-                                <div className="space-y-3">
-                                    <label className="flex items-center p-4 border rounded-lg cursor-pointer hover:bg-gray-50">
-                                        <input
-                                            type="radio"
-                                            name="deliveryMethod"
-                                            value="in-app"
-                                            checked={deliveryMethod === 'in-app'}
-                                            onChange={(e) => setDeliveryMethod(e.target.value)}
-                                            className="form-radio h-4 w-4 text-kithly-primary"
-                                        />
-                                        <span className="ml-3 text-sm font-medium text-gray-700">In-App Notification</span>
-                                    </label>
-                                    <label className="flex items-center p-4 border rounded-lg cursor-pointer hover:bg-gray-50">
-                                        <input
-                                            type="radio"
-                                            name="deliveryMethod"
-                                            value="facebook"
-                                            checked={deliveryMethod === 'facebook'}
-                                            onChange={(e) => setDeliveryMethod(e.target.value)}
-                                            className="form-radio h-4 w-4 text-kithly-primary"
-                                        />
-                                        <span className="ml-3 text-sm font-medium text-gray-700">Facebook Message</span>
-                                    </label>
-                                </div>
                             </section>
 
                             <section className="border-t pt-6">
@@ -410,14 +379,9 @@ const CheckoutPage: React.FC<CheckoutPageProps> = ({ setView, cart, onCheckout, 
                                 </div>
                             </section>
 
-                            <Button type="submit" variant="primary" className={`w-full text-lg py-4 ${hasMadeToOrderItems ? 'bg-kithly-dark hover:bg-gray-800' : ''}`}>
-                                {hasMadeToOrderItems ? 'Request Order' : `Pay ZMK ${total.toFixed(2)}`}
+                            <Button type="submit" variant="primary" className="w-full text-lg py-4" disabled={isSubmitting}>
+                                {isSubmitting ? 'Processing...' : `Pay ZMK ${total.toFixed(2)}`}
                             </Button>
-                            {hasMadeToOrderItems && (
-                                <p className="text-center text-xs text-gray-500 mt-2">
-                                    * This is a request. Money is held in escrow until accepted.
-                                </p>
-                            )}
                         </form>
                     </div>
 
